@@ -477,7 +477,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<http.Response?> _httpGetWithStatus(Uri uri) async {
     try {
       return await http
-          .get(uri, headers: _probeHeaders)
+          .get(uri, headers: probeHeaders)
           .timeout(const Duration(seconds: 10));
     } catch (_) {
       return null;
