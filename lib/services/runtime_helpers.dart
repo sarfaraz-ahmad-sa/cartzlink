@@ -123,7 +123,7 @@ Future<String?> _fetchViaHttp({
 }) async {
   try {
     final response = await http
-        .get(url, headers: _probeHeaders)
+        .get(url, headers: probeHeaders)
         .timeout(timeout);
     if (response.statusCode < 200 || response.statusCode >= 300) return null;
     return response.body;
@@ -132,7 +132,7 @@ Future<String?> _fetchViaHttp({
   }
 }
 
-const _probeHeaders = {
+const Map<String, String> probeHeaders = {
   'Accept': 'text/html,*/*',
   'User-Agent':
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
