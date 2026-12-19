@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -68,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _progress = 100;
           });
           await _captureSameOriginUrl(url, saveAsLastDomain: true);
+          await _probeMainFrameStatus(url);
         },
         onNavigationRequest: (request) async {
           if (request.isMainFrame) await _captureSameOriginUrl(request.url);
@@ -82,6 +84,56 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       ),
     );
+  }
+
+  // WKWebView renders some server rejection pages (WAF 403, auth walls)
+  // as a blank frame. Probe the URL so a blocked page is surfaced as an
+  // error with a retry / fallback instead of an empty screen.
+  Future<void> _probeMainFrameStatus(String url) async {
+    final current = _pageError;
+    if (_baseUrl.isEmpty || current != null) return;
+
+    if (!sameOrigin(url, _baseOrigin)) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+
+    final query = uri.queryParameters;
+    final path = uri.path.toLowerCase();
+    final looksLikeLogin =
+        path.endsWith('/login') ||
+        path.endsWith('login.html') ||
+        (query.containsKey('r') && query['r']!.toLowerCase().contains('login'));
+    if (looksLikeLogin) return;
+
+    String? html;
+    try {
+      final response = await _httpGetWithStatus(uri);
+      html = response?.body;
+    } catch (_) {
+      return;
+    }
+    // A failed probe must not hide a page the WebView already rendered.
+    if (html == null) return;
+    if (!_looksLikeBlockedPage(html)) return;
+
+    setState(() {
+      _pageError =
+          'The ERP server refused this page. It may be blocking mobile apps. '
+          'Please contact your ERP administrator.';
+      _loading = false;
+      _progress = 0;
+    });
+  }
+
+  static bool _looksLikeBlockedPage(String body) {
+    final lower = body.toLowerCase();
+    final keyword = RegExp(
+      '403|forbidden|access denied|blocked|waf',
+    ).hasMatch(lower);
+    if (keyword) return true;
+
+    final hasMarkup = RegExp('<[a-z!]', caseSensitive: false).hasMatch(body);
+    return !hasMarkup;
   }
 
   Future<void> _initialize() async {
@@ -103,7 +155,9 @@ class _HomeScreenState extends State<HomeScreen> {
     await _refreshDomainWhitelist(bootstrapAfterSuccess: true);
   }
 
-  Future<void> _refreshDomainWhitelist({bool bootstrapAfterSuccess = false}) async {
+  Future<void> _refreshDomainWhitelist({
+    bool bootstrapAfterSuccess = false,
+  }) async {
     if (mounted) {
       setState(() {
         _domainSyncing = true;
@@ -178,8 +232,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final candidate = widget.session.loginUrl.isNotEmpty
         ? widget.session.loginUrl
         : (storedBase?.isNotEmpty == true
-            ? storedBase!
-            : (storedLast?.isNotEmpty == true ? storedLast! : ''));
+              ? storedBase!
+              : (storedLast?.isNotEmpty == true ? storedLast! : ''));
 
     final host = normalizeErpHost(candidate);
 
@@ -201,11 +255,12 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final resolvedBase = originOrDefault(candidate);
-    if (resolvedBase.isEmpty) {
+    final resolvedBase = await resolveOrigin(candidate);
+    if (resolvedBase == null) {
       if (!mounted) return;
       setState(() {
-        _domainError = 'The selected ERP domain is invalid.';
+        _domainError =
+            'Could not reach the ERP host. Check your connection and retry.';
         _readyToBrowse = false;
       });
       return;
@@ -292,9 +347,9 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    final nextBase = originOrDefault(host);
-    if (nextBase.isEmpty) {
-      _showMessage('Invalid ERP domain.');
+    final nextBase = await resolveOrigin(domain);
+    if (nextBase == null) {
+      _showMessage('Could not reach the ERP host. Check your connection.');
       return;
     }
 
@@ -319,9 +374,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   List<PopupMenuEntry<String>> _domainMenuItems() {
@@ -403,6 +458,32 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  String get _schemeFallbackMessage =>
+      'This ERP may not support a secure (HTTPS) connection. '
+      'The insecure (HTTP) option is kept for compatibility with older ERP servers.';
+
+  Future<void> _loadInsecureVersion() async {
+    if (_baseUrl.isEmpty) return;
+    final uri = Uri.tryParse(_baseUrl);
+    if (uri == null || uri.host.isEmpty) return;
+
+    final insecure = uri.hasPort && uri.port != 80 && uri.port != 443
+        ? uri.replace(scheme: 'http')
+        : uri.replace(scheme: 'http', port: null);
+
+    await _loadPage(insecure);
+  }
+
+  Future<http.Response?> _httpGetWithStatus(Uri uri) async {
+    try {
+      return await http
+          .get(uri, headers: _probeHeaders)
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _logout() async {
     await _storage.logout();
     if (!mounted) return;
@@ -437,7 +518,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 14),
               Text(
-                pageError ?? _domainError ?? 'Unable to verify approved domains.',
+                pageError ??
+                    _domainError ??
+                    'Unable to verify approved domains.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 15),
               ),
@@ -447,14 +530,29 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? null
                     : (_readyToBrowse ? _reload : _initialize),
                 icon: const Icon(Icons.refresh),
-                label: Text(
-                  _domainSyncing ? 'Checking…' : 'Retry',
-                ),
+                label: Text(_domainSyncing ? 'Checking…' : 'Retry'),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF93C216),
                   foregroundColor: Colors.white,
                 ),
               ),
+              if (_pageError != null && _baseUrl.startsWith('https://')) ...[
+                const SizedBox(height: 18),
+                TextButton.icon(
+                  onPressed: _loading ? null : _loadInsecureVersion,
+                  icon: const Icon(Icons.lock_open, size: 18),
+                  label: const Text('Try insecure (HTTP) connection'),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _schemeFallbackMessage,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF8A8A8A),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -493,15 +591,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.language,
-                      size: 13,
-                      color: Colors.white70,
-                    ),
+                    const Icon(Icons.language, size: 13, color: Colors.white70),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        _currentDomain.isEmpty ? 'Select domain' : _currentDomain,
+                        _currentDomain.isEmpty
+                            ? 'Select domain'
+                            : _currentDomain,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -545,9 +641,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             if (_domainSyncing || (_loading && _readyToBrowse))
               LinearProgressIndicator(
-                value: _readyToBrowse && _progress > 0
-                    ? _progress / 100
-                    : null,
+                value: _readyToBrowse && _progress > 0 ? _progress / 100 : null,
                 minHeight: 3,
                 backgroundColor: const Color(0xFFE8E8E8),
                 valueColor: const AlwaysStoppedAnimation<Color>(

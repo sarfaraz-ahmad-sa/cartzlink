@@ -87,8 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _domainSyncError =
-            'Unable to verify approved domains. Please retry.';
+        _domainSyncError = 'Unable to verify approved domains. Please retry.';
       });
     } finally {
       if (mounted) {
@@ -143,9 +142,12 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      final baseUrl = originOrDefault(_hostController.text);
-      if (baseUrl.isEmpty) {
-        setState(() => _error = 'Please enter a valid HTTP or HTTPS ERP host.');
+      final baseUrl = await resolveOrigin(_hostController.text);
+      if (baseUrl == null) {
+        setState(() {
+          _error =
+              'Could not reach this ERP host. Check the address and your connection, then retry.';
+        });
         return;
       }
 
@@ -304,9 +306,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                       .toList(),
                                 ),
                           enabledBorder: const UnderlineInputBorder(
-                            borderSide: BorderSide(
-                              color: Color(0xFFE1E1E1),
-                            ),
+                            borderSide: BorderSide(color: Color(0xFFE1E1E1)),
                           ),
                           focusedBorder: const UnderlineInputBorder(
                             borderSide: BorderSide(
