@@ -22,15 +22,15 @@ Expected response:
 
 The app sends a POST request.
 
-If `validateMobileAppRequest()` expects a token, the client sends it in:
-
-`X-App-Token: <token>`
-
-A runtime token saved in SharedPreferences under `mobile:apiToken` takes priority. For testing only, a token can also be supplied at build time:
+The domain API request includes a signed token built from the shared mobile secret. The secret is **not stored in source control**; pass it at build time:
 
 ```powershell
-flutter build appbundle --release --dart-define=CARTZ_MOBILE_API_TOKEN=YOUR_TOKEN
+flutter build appbundle --release --dart-define=CARTZ_DOMAIN_API_SECRET=YOUR_TOKEN
 ```
+
+Without `CARTZ_DOMAIN_API_SECRET` the app shows a configuration error instead of sending a request with a committed secret.
+
+> **Rotate the old token.** A previous token (`cartzlink-mobile-2026`) was committed in the repository history. Update the CRM `actionfetchMobileDomainList()` secret and your build/CI secret before shipping the next release.
 
 For production, prefer a short-lived token issued by your authentication endpoint instead of a permanent token compiled into the app.
 

@@ -29,6 +29,7 @@ workflows:
       - name: Build signed IPA
         script: |
           flutter build ipa --release \
+            --dart-define=CARTZ_DOMAIN_API_SECRET="$CARTZ_DOMAIN_API_SECRET" \
             --export-options-plist=/Users/builder/export_options.plist
 
     artifacts:

@@ -16,8 +16,12 @@ class DomainService {
         'https://crm.cartzlink.com/admin/?r=api/fetchMobileDomainList',
   );
 
-  // Must match the $secret string in actionfetchMobileDomainList() on the CRM side.
-  static const String _authSecret = 'cartzlink-mobile-2026';
+  // Build-time secret; must match the $secret string in
+  // actionfetchMobileDomainList() on the CRM side. Never commit the value.
+  // Pass it with: --dart-define=CARTZ_DOMAIN_API_SECRET=<token>
+  static const String _authSecret = String.fromEnvironment(
+    'CARTZ_DOMAIN_API_SECRET',
+  );
 
   final StorageService _storage = StorageService();
   final Set<String> _allowedDomains = <String>{};
@@ -52,6 +56,12 @@ class DomainService {
   }
 
   String _buildAuthToken() {
+    if (_authSecret.isEmpty) {
+      throw const DomainServiceException(
+        'CARTZ Link domain verification is not configured. '
+        'Build with --dart-define=CARTZ_DOMAIN_API_SECRET=<token>.',
+      );
+    }
     final timestamp = (DateTime.now().millisecondsSinceEpoch / 1000).round();
     return base64Encode(utf8.encode('$_authSecret|$timestamp'));
   }
