@@ -86,11 +86,15 @@ flutter pub get
 flutter run
 ```
 
-To point the app at a different approved-domain API:
+To run against the approved-domain API, pass the build-time secret (never commit it):
 
 ```bash
-flutter run --dart-define=CARTZ_DOMAIN_API_URL=https://your-crm.example/admin/?r=api/fetchMobileDomainList
+flutter run \
+  --dart-define=CARTZ_DOMAIN_API_URL=https://your-crm.example/admin/?r=api/fetchMobileDomainList \
+  --dart-define=CARTZ_DOMAIN_API_SECRET=YOUR_TOKEN
 ```
+
+> **Security:** the domain API secret is read from `CARTZ_DOMAIN_API_SECRET` at build time. A previously committed token has been removed from source and should be rotated on the CRM side and in CI secrets.
 
 > Android network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`) are declared in the main `AndroidManifest.xml`. See [ANDROID_ERR_CACHE_MISS_FIX.md](ANDROID_ERR_CACHE_MISS_FIX.md).
 
